@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#111526">
+<title>PIXEL KNIGHT — Ashen Keep</title>
+<style>
+:root{color-scheme:dark;--gold:#f2c36b;--panel:#171d31}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090d19;font-family:system-ui,-apple-system,Segoe UI,sans-serif;touch-action:none}
+#game{display:block;width:100vw;height:100vh;image-rendering:pixelated;background:#111526}
+#hud{position:fixed;left:14px;top:12px;color:#f5ead0;pointer-events:none;text-shadow:2px 2px #101321}
+#brand{font-weight:900;letter-spacing:3px;font-size:13px;color:var(--gold)}
+#health{width:190px;height:13px;border:2px solid #d5c6a5;background:#26283a;margin-top:6px;transform:skewX(-12deg)}
+#healthFill{height:100%;width:100%;background:linear-gradient(90deg,#a7354c,#e76b65)}
+#stats{font-size:12px;margin-top:5px;color:#d4d5df}
+#hint{position:fixed;top:14px;right:14px;color:#d3d1c6;font-size:12px;text-align:right;pointer-events:none}
+#touch{position:fixed;inset:0;pointer-events:none}
+.pad{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:9px;pointer-events:auto}
+#move{left:16px}
+#actions{right:16px;align-items:flex-end}
+.ctrl{width:clamp(53px,10vw,76px);height:clamp(53px,10vw,76px);border:2px solid #aab2c0;border-radius:15px;background:rgba(28,37,58,.78);color:#fff;font-weight:900;font-size:17px;box-shadow:0 5px 0 rgba(0,0,0,.35);backdrop-filter:blur(4px);touch-action:none;user-select:none}
+.ctrl.small{width:clamp(48px,8vw,64px);height:clamp(48px,8vw,64px);font-size:11px}
+.ctrl.active{background:rgba(166,113,57,.9);transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.4);border-color:#ffe0a0}
+#overlay{position:fixed;inset:0;display:grid;place-items:center;background:rgba(5,8,17,.78);color:#fff;text-align:center;padding:24px}
+#card{max-width:520px;border:1px solid #7f7891;background:linear-gradient(145deg,#242a43,#111626);padding:28px 30px;border-radius:8px;box-shadow:0 18px 80px #000}
+#card h1{margin:0;color:var(--gold);font-size:clamp(30px,7vw,52px);letter-spacing:4px}
+#card p{color:#d1d3dd;line-height:1.55}
+#start{border:0;background:var(--gold);color:#292033;font-weight:900;padding:13px 25px;border-radius:5px;font-size:16px}
+#toast{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-weight:900;color:#ffe6a6;text-shadow:2px 3px #311c25;letter-spacing:2px;opacity:0;pointer-events:none}
+@media (pointer:fine){#touch{opacity:.72}.ctrl{width:58px;height:58px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="brand">PIXEL KNIGHT <span style="color:#aab2c0">/ ASHEN KEEP</span></div><div id="health"><div id="healthFill"></div></div><div id="stats">HP 100 · SOUL 0 · KẺ ĐỊCH 0/0</div></div>
+<div id="hint">A / D hoặc ← / → : DI CHUYỂN<br>SPACE : NHẢY · J : CHÉM · K : LƯỚT</div>
+<div id="toast"></div>
+<div id="touch">
+ <div class="pad" id="move"><button class="ctrl" data-key="left">◀</button><button class="ctrl" data-key="right">▶</button></div>
+ <div class="pad" id="actions"><button class="ctrl small" data-key="dash">LƯỚT</button><button class="ctrl small" data-key="jump">NHẢY</button><button class="ctrl" data-key="attack">⚔</button></div>
+</div>
+<div id="overlay"><div id="card"><h1>PIXEL KNIGHT</h1><p>ASHEN KEEP<br>Một hiệp sĩ đơn độc tiến vào pháo đài tro tàn.<br><br>Đánh bại đám lính gác và tên Vệ Vương để mở đường.</p><button id="start">BẮT ĐẦU HÀNH TRÌNH</button><p style="font-size:11px;margin-bottom:0">Chơi bằng bàn phím hoặc các nút cảm ứng.</p></div></div>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const hpFill=document.getElementById('healthFill'),stats=document.getElementById('stats'),overlay=document.getElementById('overlay'),startBtn=document.getElementById('start'),toast=document.getElementById('toast');
+let W=960,H=540,scale=1,last=0,camera=0,gameState='title',shake=0,toastTimer=0;
+const WORLD=2600,GROUND=444,keys={left:false,right:false,jump:false,attack:false,dash:false};
+let player,enemies,particles,decor,score=0,bossSpawned=false;
+function resize(){const dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h)}
+function text(t,x,y,size=14,color='#fff',align='left'){ctx.fillStyle=color;ctx.font=`900 ${size}px system-ui`;ctx.textAlign=align;ctx.fillText(t,x,y)}
+function rand(a,b){return a+Math.random()*(b-a)}
+function puff(x,y,color,n=8){for(let i=0;i<n;i++)particles.push({x,y,vx:rand(-190,190),vy:rand(-240,70),life:rand(.2,.48),max:.48,color,size:rand(2,6)})}
+function say(s){toast.textContent=s;toast.style.opacity=1;toastTimer=1.2}
+class Fighter{
+ constructor(x,boss=false){this.x=x;this.y=GROUND-52;this.w=boss?62:38;this.h=boss?78:52;this.boss=boss;this.hp=boss?440:78;this.max=this.hp;this.vx=0;this.vy=0;this.face=-1;this.ground=true;this.stun=0;this.cool=rand(.4,1.1);this.flash=0;this.attackAnim=0;this.dead=false;this.phase=0}
+ update(dt){
+  if(this.dead)return;
+  this.cool-=dt;this.stun=Math.max(0,this.stun-dt);this.flash=Math.max(0,this.flash-dt);this.attackAnim=Math.max(0,this.attackAnim-dt);
+  let dx=player.x-this.x,dist=Math.abs(dx);this.face=dx<0?-1:1;
+  if(this.stun<=0){
+   if(dist>(this.boss?92:48)){this.vx=this.face*(this.boss?88:76);this.x+=this.vx*dt}
+   else if(this.cool<=0&&player.invuln<=0){
+    this.cool=this.boss?.95:1.3;this.attackAnim=.25;
+    const reach=this.boss?108:65;
+    if(dist<reach){player.hurt(this.boss?17:10,this.face);puff(player.x+player.w/2,player.y+28,'#e46b67',7)}
+    if(this.boss&&this.hp<this.max*.5&&this.phase===0){this.phase=1;this.cool=.5;say('VỆ VƯƠNG CUỒNG NỘ!')}
+   }
+  }else{this.x+=this.vx*dt;this.vx*=.82}
+  this.x=Math.max(300,Math.min(WORLD-90,this.x));
+ }
+ draw(){
+  if(this.dead)return;let x=this.x-camera,y=this.y;
+  // bóng
+  ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(x+this.w/2,GROUND+2,this.w*.7,7,0,0,Math.PI*2);ctx.fill();
+  if(this.boss){
+   rect(x+7,y+19,48,48,'#49394a');rect(x+13,y+27,36,34,'#25283b');
+   rect(x+8,y+7,47,23,'#697084');rect(x+3,y+11,56,10,'#454e65');
+   rect(x+17,y+14,9,5,'#f2b75e');rect(x+39,y+14,9,5,'#f2b75e');
+   rect(x+15,y+62,13,16,'#687086');rect(x+37,y+62,13,16,'#687086');
+   rect(x+(this.face>0?55:-18),y+30,26,7,'#c6d1df');rect(x+(this.face>0?59:-23),y+26,7,15,'#e4b967');
+  }else{
+   rect(x+5,y+20,28,27,'#46566b');rect(x+9,y+25,20,19,'#263247');
+   rect(x+7,y+5,24,18,'#8c5960');rect(x+4,y+3,30,9,'#58657b');
+   rect(x+22,y+12,6,3,'#f3b66b');rect(x+8,y+44,9,8,'#7c8493');rect(x+23,y+44,9,8,'#7c8493');
+   rect(x+(this.face>0?30:-7),y+23,18,5,'#c5d0dd');
+  }
+  if(this.flash>0){rect(x-3,y-3,this.w+6,this.h+6,'rgba(255,255,255,.35)')}
+  // enemy health bar
+  rect(x-4,y-13,this.w+8,5,'#171827');rect(x-3,y-12,(this.w+6)*this.hp/this.max,3,this.boss?'#e7a84e':'#d75e68');
+ }
+}
+function reset(){
+ player={x:100,y:GROUND-54,w:34,h:54,vx:0,vy:0,face:1,ground:true,hp:100,max:100,invuln:0,attack:0,attackCD:0,hit:false,dash:0,dashCD:0,soul:0,anim:0,
+ hurt(amount,dir){if(this.invuln>0)return;this.hp=Math.max(0,this.hp-amount);this.invuln=.7;this.vx=dir*230;this.vy=-130;shake=8;if(this.hp<=0){gameState='dead';endCard('HIỆP SĨ GỤC NGÃ','Ngọn lửa trong bộ giáp đã tắt. Hãy thử lại!')}},
+ update(dt){
+  this.anim+=dt;this.invuln=Math.max(0,this.invuln-dt);this.attack=Math.max(0,this.attack-dt);this.attackCD=Math.max(0,this.attackCD-dt);this.dash=Math.max(0,this.dash-dt);this.dashCD=Math.max(0,this.dashCD-dt);
+  let move=(keys.right?1:0)-(keys.left?1:0);
+  if(this.dash>0){this.vx=this.face*560}else{this.vx=move*245;if(move)this.face=move}
+  if(keys.jump&&this.ground){this.vy=-570;this.ground=false;puff(this.x+17,GROUND,'#9da5b5',5)}
+  if(keys.dash&&this.dashCD<=0){this.dash=.17;this.dashCD=.85;this.invuln=.24;puff(this.x+17,this.y+28,'#79b7d8',10)}
+  if(keys.attack&&this.attackCD<=0){this.attack=.23;this.attackCD=.34;this.hit=false}
+  this.x=Math.max(24,Math.min(WORLD-this.w,this.x+this.vx*dt));this.vy+=1450*dt;this.y+=this.vy*dt;
+  if(this.y+this.h>=GROUND){this.y=GROUND-this.h;this.vy=0;this.ground=true}else this.ground=false;
+  if(this.attack>0&&this.attack<.17&&!this.hit){
+   let hb={x:this.face>0?this.x+this.w:this.x-54,y:this.y+9,w:54,h:39};
+   for(const e of enemies){if(!e.dead&&hb.x<e.x+e.w&&hb.x+hb.w>e.x&&hb.y<e.y+e.h&&hb.y+hb.h>e.y){
+    e.hp-=e.boss?28:39;e.stun=.22;e.vx=this.face*245;e.flash=.12;this.hit=true;this.soul=Math.min(100,this.soul+9);puff(e.x+e.w/2,e.y+30,'#f6cf78',15);shake=5;
+    if(e.hp<=0){e.dead=true;score++;puff(e.x+e.w/2,e.y+25,'#d8b16c',22);say(e.boss?'VỆ VƯƠNG ĐÃ BỊ HẠ!':'KẺ ĐỊCH BỊ HẠ');}
+    break;
+   }}
+  }
+ }
+};
+enemies=[new Fighter(440),new Fighter(730),new Fighter(990),new Fighter(1330),new Fighter(1630)];
+particles=[];score=0;bossSpawned=false;camera=0;
+}
+function endCard(title,desc){overlay.style.display='grid';document.querySelector('#card h1').textContent=title;document.querySelector('#card p').innerHTML=desc+'<br><br>Hạ gục: '+score+' kẻ địch';startBtn.textContent='CHƠI LẠI'}
+function begin(){reset();gameState='play';overlay.style.display='none';say('TIẾN VÀO PHÁO ĐÀI!')}
+startBtn.addEventListener('click',begin);
+function drawBackground(){
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#151b32');g.addColorStop(1,'#303047');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // moon
+ ctx.fillStyle='#d7c9a0';ctx.beginPath();ctx.arc(W*.79, H*.17,Math.min(34,W*.05),0,Math.PI*2);ctx.fill();
+ // stars
+ for(let i=0;i<55;i++){let x=((i*173-camera*.07)%(W+40)+W+40)%(W+40),y=(i*47)%Math.floor(H*.55);rect(x,y,2,2,'#a6adc0')}
+ // distant mountains
+ for(let i=0;i<9;i++){let x=((i*230-camera*.17)%(W+300))-100;ctx.fillStyle='#242b43';ctx.beginPath();ctx.moveTo(x,GROUND);ctx.lineTo(x+110,150+(i%3)*38);ctx.lineTo(x+230,GROUND);ctx.fill()}
+ // castle silhouettes
+ for(let i=0;i<6;i++){let x=((i*180-camera*.34)%(W+220))-80;rect(x,250,78,195,'#1a2035');ctx.fillStyle='#1a2035';ctx.beginPath();ctx.moveTo(x-8,250);ctx.lineTo(x+39,190);ctx.lineTo(x+86,250);ctx.fill();for(let j=0;j<2;j++)rect(x+17+j*34,292,9,19,'#8c704f')}
+ // floor
+ rect(0,GROUND,W,H-GROUND,'#35384d');rect(0,GROUND,W,7,'#77788a');
+ for(let i=0;i<28;i++){let x=((i*71-camera)%(W+80)+W+80)%(W+80);rect(x,470+(i%4)*17,29,4,'#292d42');rect(x+15,500+(i%3)*11,22,3,'#55576b')}
+ // foreground broken pillars
+ for(let i=0;i<4;i++){let x=((i*420+260-camera*.75)%(W+150))-70;rect(x,365,17,80,'#4b4d61');rect(x-7,358,31,9,'#747487')}
+}
+function drawPlayer(){
+ let x=player.x-camera,y=player.y;
+ ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(x+17,GROUND+2,23,6,0,0,Math.PI*2);ctx.fill();
+ if(player.invuln>0&&Math.floor(performance.now()/65)%2===0)return;
+ let bob=player.ground?Math.sin(player.anim*13)*1.5:0;y+=bob;
+ // cloak and armor
+ rect(x+4,y+23,27,27,'#8f394f');rect(x+8,y+29,20,21,'#602d46');
+ rect(x+6,y+43,10,11,'#9ba4b5');rect(x+21,y+43,10,11,'#9ba4b5');
+ rect(x+5,y+19,25,26,'#aab4c2');rect(x+9,y+23,17,18,'#52647b');rect(x+15,y+26,5,9,'#e5b85e');
+ rect(x+9,y+5,18,18,'#e0c5a4');rect(x+6,y+2,24,10,'#64748b');rect(x+12,y-2,13,6,'#46546c');rect(x+18,y+11,7,3,'#f2c36b');
+ // sword swing
+ if(player.attack>0){let sx=x+(player.face>0?28:-48),sy=y+12;rect(sx,sy,48,7,'#f4d98d');rect(sx,sy,48,2,'#fff4d0');rect(sx+(player.face>0?2:39),sy-4,7,15,'#8c6246');}
+ else{let sx=x+(player.face>0?28:-4);rect(sx,y+24,6,27,'#d4dce5');rect(sx-3,y+31,12,4,'#d9ad62')}
+}
+function drawGate(){let x=2440-camera;rect(x,280,94,165,'#191e31');rect(x+12,294,70,151,'#6b594f');rect(x+22,306,50,139,'#292b43');ctx.strokeStyle='#d3a75f';ctx.lineWidth=4;ctx.beginPath();ctx.arc(x+47,306,38,Math.PI,0);ctx.stroke();rect(x+43,335,8,35,'#e3bd71')}
+function frame(t){
+ let dt=Math.min((t-last)/1000||0,.035);last=t;
+ if(gameState==='play'){
+  player.update(dt);
+  for(const e of enemies)e.update(dt);
+  if(!bossSpawned&&player.x>1880){enemies.push(new Fighter(2220,true));bossSpawned=true;say('BOSS: VỆ VƯƠNG TRO TÀN')}
+  if(enemies.length&&enemies.every(e=>e.dead)){gameState='win';endCard('CHIẾN THẮNG!','Cánh cổng pháo đài đã mở. Vương quốc được giải phóng!')}
+  for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=650*dt;p.life-=dt}
+  particles=particles.filter(p=>p.life>0);
+  camera=Math.max(0,Math.min(WORLD-W,player.x-W*.38));
+  if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)toast.style.opacity=0}
+ }
+ drawBackground();drawGate();
+ for(const e of enemies)e.draw();
+ drawPlayer();
+ for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/p.max);rect(p.x-camera,p.y,p.size,p.size,p.color)}ctx.globalAlpha=1;
+ if(gameState==='play'){
+  hpFill.style.width=(player.hp/player.max*100)+'%';
+  stats.textContent=`HP ${player.hp}/${player.max} · SOUL ${player.soul} · KẺ ĐỊCH ${score}/${enemies.length}`;
+ }
+ if(shake>0){shake=Math.max(0,shake-dt*28);canvas.style.transform=`translate(${rand(-shake,shake)}px,${rand(-shake,shake)}px)`}else canvas.style.transform='';
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// Keyboard
+const keyMap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',Space:'jump',KeyW:'jump',KeyJ:'attack',KeyK:'dash'};
+addEventListener('keydown',e=>{let k=keyMap[e.code];if(k){keys[k]=true;e.preventDefault()}});
+addEventListener('keyup',e=>{let k=keyMap[e.code];if(k)keys[k]=false});
+// Touch + mouse: pointer capture lets a finger keep holding a button
+document.querySelectorAll('.ctrl').forEach(btn=>{
+ const k=btn.dataset.key;
+ btn.addEventListener('pointerdown',e=>{e.preventDefault();btn.setPointerCapture(e.pointerId);keys[k]=true;btn.classList.add('active')});
+ const release=e=>{e.preventDefault();keys[k]=false;btn.classList.remove('active')};
+ btn.addEventListener('pointerup',release);btn.addEventListener('pointercancel',release);btn.addEventListener('lostpointercapture',()=>{keys[k]=false;btn.classList.remove('active')});
+});
+})();
+</script>
+</body>
+</html>
